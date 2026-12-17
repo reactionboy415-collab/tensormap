@@ -14,6 +14,7 @@ from sqlalchemy import update
 from sqlmodel import Session, select
 
 from app.database import get_db
+
 from app.exceptions import AppException
 from app.models.ml import ModelBasic
 from app.models.training_job import TrainingJob, TrainingStatus
@@ -26,7 +27,7 @@ from app.services.tuning_service import (
     resolve_trial_metric,
     tuning_service,
 )
-from app.shared.constants import SOCKETIO_DL_NAMESPACE, SOCKETIO_LISTENER
+from app.shared.constants import MAX_GRID_COMBINATIONS, SOCKETIO_DL_NAMESPACE, SOCKETIO_LISTENER
 from app.shared.logging_config import get_logger
 from app.shared.training_events import training_event
 from app.socketio_instance import sio
@@ -71,8 +72,17 @@ async def start_tuning(
 
     # Calculate trial count for grid search or take requested max_trials
     if strategy == TuningStrategy.GRID:
-        combos = tuning_service.generate_grid_combinations(body.search_space)
-        n_trials = len(combos)
+        # Pre-calculate count from search space to prevent OOM before allocating the full grid.
+        n_trials = 1
+        for vals in body.search_space.values():
+            if isinstance(vals, list):
+                n_trials *= len(vals)
+
+        if n_trials > MAX_GRID_COMBINATIONS:
+            raise AppException(
+                400,
+                f"Grid search combinations ({n_trials}) exceed the limit of {MAX_GRID_COMBINATIONS}.",
+            )
     else:
         n_trials = body.max_trials
 
